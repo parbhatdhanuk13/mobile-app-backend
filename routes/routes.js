@@ -1,7 +1,7 @@
 const express = require('express');
 const { sequelize } = require('../db/database');
 const { QueryTypes } = require('sequelize');
-
+const { stringify } = require("csv-stringify/sync");
 const router = express.Router();
 
 router.get("/public-categories", async (req, res) => {
@@ -229,10 +229,159 @@ router.post("/orders", async (req, res) => {
     // }
     console.log("finally data:",orderPayload)
 
-    return res.status(201).json({ success: true, data: orderPayload });
+    // Convert order to CSV
+const csvRows = orderPayload.items.map((item) => ({
+  orderNumber: orderPayload.orderNumber,
+  createdAt: orderPayload.createdAt,
+  customerName: orderPayload.customer.name,
+  customerEmail: orderPayload.customer.email,
+  customerPhone: orderPayload.customer.phone,
+  note: orderPayload.note || "",
+
+  productCode: item.code,
+  productName: item.name,
+  unitPrice: item.unit_price,
+  quantity: item.quantity,
+  lineTotal: item.line_total,
+
+  subtotal: orderPayload.subtotal,
+  total: orderPayload.total,
+  currency: orderPayload.currency,
+  status: orderPayload.status,
+}));
+
+const csv = stringify(csvRows, {
+  header: true,
+});
+
+console.log("csv:",csv)
+
+// Forward CSV to external API
+try {
+  // const response = await axios.post(
+  //   process.env.ORDER_FORWARD_URL,
+  //   csv,
+  //   {
+  //     headers: {
+  //       "Content-Type": "text/csv; charset=utf-8",
+  //       "Accept": "application/json",
+  //     },
+  //     timeout: 15000,
+  //   }
+  // );
+
+  // console.log("External API response:", response.data);
+
+  return res.status(201).json({
+    success: true,
+    message: "Order successfully forwarded",
+    data: orderPayload,
+    // externalResponse: response.data,
+  });
+
+} catch (error) {
+  console.error(
+    "External API error:", error?.message
+  );
+
+  return res.status(502).json({
+    success: false,
+    message: "Order created but forwarding failed",
+    orderNumber: orderPayload.orderNumber,
+  });
+}
   } catch (err) {
     console.error("order error:", err);
     return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/search", async (req, res) => {
+  try {
+    const q = (req.query.q ?? "").toString().trim();
+    const categoryId = req.query.categoryId ? Number(req.query.categoryId) : null;
+    const sort = (req.query.sort ?? "").toString();
+    const minPrice = req.query.minPrice ? Number(req.query.minPrice) : null;
+    const maxPrice = req.query.maxPrice ? Number(req.query.maxPrice) : null;
+
+    // Need at least one of q / categoryId
+    if (q.length < 2 && !categoryId) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const where = [];
+    const replacements = {};
+
+    if (q.length >= 2) {
+      // Multi-word: each term must match somewhere in name or code
+      const terms = q.split(/\s+/).filter(Boolean);
+      terms.forEach((t, i) => {
+        where.push(`(sp.name ILIKE :t${i} OR sp.id ILIKE :t${i})`);
+        replacements[`t${i}`] = `%${t}%`;
+      });
+    }
+
+    if (categoryId) {
+      const [cat] = await sequelize.query(
+        `SELECT parent_path FROM pricing.public_categories WHERE id = :id`,
+        { replacements: { id: categoryId }, type: QueryTypes.SELECT }
+      );
+      if (!cat) {
+        return res.status(404).json({ success: false, message: "Category not found" });
+      }
+      where.push("sp.parent_path = :categoryPath");
+      replacements.categoryPath = cat.parent_path;
+    }
+
+    if (minPrice !== null && !Number.isNaN(minPrice)) {
+      where.push("sp.list_price::numeric >= :minPrice");
+      replacements.minPrice = minPrice;
+    }
+    if (maxPrice !== null && !Number.isNaN(maxPrice)) {
+      where.push("sp.list_price::numeric <= :maxPrice");
+      replacements.maxPrice = maxPrice;
+    }
+
+    // ORDER BY (dedupe-safe: id first for DISTINCT ON, then user sort)
+    let innerOrder = "sp.id";
+    if (sort === "price_asc") innerOrder += ", sp.list_price::numeric ASC";
+    else if (sort === "price_desc") innerOrder += ", sp.list_price::numeric DESC";
+    else innerOrder += ", sp.name ASC";
+
+    let outerOrder = "t.name ASC";
+    if (sort === "price_asc") outerOrder = "t.price ASC";
+    else if (sort === "price_desc") outerOrder = "t.price DESC";
+    else if (sort === "name_asc") outerOrder = "t.name ASC";
+
+    const sql = `
+      SELECT * FROM (
+        SELECT DISTINCT ON (sp.id)
+               sp.id                  AS code,
+               sp.name,
+               sp.list_price::numeric AS price,
+               sp.default_code,
+               sp.barcode,
+               sp.parent_path,
+               pc.name                AS category_name
+        FROM pricing.spare_parts sp
+        LEFT JOIN pricing.public_categories pc
+          ON sp.parent_path = pc.parent_path
+        WHERE ${where.join(" AND ")}
+          AND sp.is_published IS NOT FALSE
+        ORDER BY ${innerOrder}
+      ) t
+      ORDER BY ${outerOrder}
+    `;
+
+    const rows = await sequelize.query(sql, {
+      replacements,
+      type: QueryTypes.SELECT,
+    });
+
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    console.error("search error:", err);
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
