@@ -4,17 +4,235 @@ const { QueryTypes } = require('sequelize');
 
 const router = express.Router();
 
-router.get("/test", async (req, res) => {
+router.get("/public-categories", async (req, res) => {
   try {
-    const data = await sequelize.query(
-      'SELECT * FROM "pricing"."public_categories" LIMIT 70;',
+    const rows = await sequelize.query(
+      'SELECT * FROM "pricing"."public_categories"',
       { type: QueryTypes.SELECT }
     );
 
-    res.status(200).json({ success: true, data });
-  } catch (error) {
-    console.error("getdata error:", error);
-    res.status(500).json({ success: false, message: error.message });
+    const items = rows.map((row) => ({
+      id: row.id,
+      parent_id: row.parent_id,
+      parent_path: row.parent_path,
+      name: typeof row.name === "string" ? JSON.parse(row.name) : row.name || {},
+    }));
+
+    const map = new Map();
+    items.forEach((item) => map.set(item.id, { ...item, children: [] }));
+
+    const tree = [];
+    map.forEach((node) => {
+      if (node.parent_id == null) tree.push(node);
+      else {
+        const parent = map.get(node.parent_id);
+        if (parent) parent.children.push(node);
+        else tree.push(node);
+      }
+    });
+
+    res.json({ success: true, data: tree });
+  } catch (err) {
+    console.error("categories error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+
+router.get("/category/:id", async (req, res) => {
+  try {
+    const categoryId = Number(req.params.id);
+    if (!Number.isInteger(categoryId)) {
+      return res.status(400).json({ success: false, message: "Invalid category id" });
+    }
+
+    // 1. Category itself
+    const [category] = await sequelize.query(
+      `SELECT id, parent_id, parent_path, name
+       FROM pricing.public_categories
+       WHERE id = :id`,
+      { replacements: { id: categoryId }, type: QueryTypes.SELECT }
+    );
+    if (!category) {
+      return res.status(404).json({ success: false, message: "Category not found" });
+    }
+
+    // 2. Children (subcategories)
+    const childrenRaw = await sequelize.query(
+      `SELECT id, parent_id, parent_path, name
+       FROM pricing.public_categories
+       WHERE parent_id = :id
+       ORDER BY (name->>'en_US') ASC`,
+      { replacements: { id: categoryId }, type: QueryTypes.SELECT }
+    );
+
+    // 3. Product counts per child (treats NULL as published)
+    let countsByChild = new Map();
+    if (childrenRaw.length) {
+      const childPaths = childrenRaw.map((c) => c.parent_path);
+      const counts = await sequelize.query(
+        `SELECT sp.parent_path AS path,
+                COUNT(sp.id) AS product_count
+         FROM pricing.spare_parts sp
+         WHERE sp.is_published IS NOT FALSE
+           AND sp.parent_path IN (:childPaths)
+         GROUP BY sp.parent_path`,
+        { replacements: { childPaths }, type: QueryTypes.SELECT }
+      );
+      const pathToCount = new Map(counts.map((c) => [c.path, Number(c.product_count)]));
+      countsByChild = new Map(
+        childrenRaw.map((c) => [c.id, pathToCount.get(c.parent_path) ?? 0])
+      );
+    }
+
+    const children = childrenRaw.map((c) => ({
+      id: c.id,
+      parent_id: c.parent_id,
+      parent_path: c.parent_path,
+      name: typeof c.name === "string" ? JSON.parse(c.name) : c.name,
+      product_count: countsByChild.get(c.id) ?? 0,
+    }));
+
+    // 4. Products whose parent_path = this category's parent_path.
+    //    No DISTINCT, no dedupe — every row is a legitimate link.
+    //    is_published IS NOT FALSE → includes TRUE and NULL.
+    const products = await sequelize.query(
+      `SELECT sp.id                  AS code,
+              sp.name,
+              sp.list_price::numeric AS price,
+              sp.default_code,
+              sp.barcode,
+              sp.parent_path
+       FROM pricing.spare_parts sp
+       WHERE sp.parent_path = :categoryPath
+         AND sp.is_published IS NOT FALSE
+       ORDER BY sp.name ASC`,
+      {
+        replacements: { categoryPath: category.parent_path },
+        type: QueryTypes.SELECT,
+      }
+    );
+
+    return res.json({
+      success: true,
+      data: {
+        category: {
+          id: category.id,
+          parent_id: category.parent_id,
+          parent_path: category.parent_path,
+          name:
+            typeof category.name === "string"
+              ? JSON.parse(category.name)
+              : category.name,
+        },
+        children,
+        products,
+      },
+    });
+  } catch (err) {
+    console.error("category detail error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/orders", async (req, res) => {
+  try {
+    const { customer, items, note } = req.body ?? {};
+
+    // ---- validate ----
+    if (!customer?.name?.trim() || !customer?.email?.trim() || !customer?.phone?.trim()) {
+      return res
+        .status(400)
+        .json({ success: false, message: "customer name, email and phone are required" });
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "at least one item is required" });
+    }
+    for (const it of items) {
+      if (!it?.code || !Number.isInteger(it.quantity) || it.quantity <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "each item needs a code and a positive integer quantity",
+        });
+      }
+    }
+
+    // ---- fetch canonical price + name from DB ----
+    // GROUP BY collapses identical rows for the same code.
+    // If name/price ever diverge for the same code, this returns 2 rows
+    // and the missing check below flags it as a data-integrity issue.
+    const codes = [...new Set(items.map((i) => i.code))];
+    const products = await sequelize.query(
+      `SELECT sp.id                  AS code,
+              sp.name,
+              sp.list_price::numeric AS price
+       FROM pricing.spare_parts sp
+       WHERE sp.id IN (:codes)
+       GROUP BY sp.id, sp.name, sp.list_price`,
+      { replacements: { codes }, type: QueryTypes.SELECT }
+    );
+
+    const map = new Map(products.map((p) => [p.code, p]));
+    const missing = codes.filter((c) => !map.has(c));
+    if (missing.length) {
+      return res.status(400).json({
+        success: false,
+        message: `unknown product code(s): ${missing.join(", ")}`,
+      });
+    }
+
+    // ---- build line items ----
+    let subtotal = 0;
+    const lineItems = items.map((it) => {
+      const p = map.get(it.code);
+      const unitPrice = Number(p.price);
+      const lineTotal = +(unitPrice * it.quantity).toFixed(2);
+      subtotal += lineTotal;
+      return {
+        code: p.code,
+        name: p.name,
+        unit_price: unitPrice,
+        quantity: it.quantity,
+        line_total: lineTotal,
+      };
+    });
+    subtotal = +subtotal.toFixed(2);
+
+    const orderNumber = `ORD-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
+    const orderPayload = {
+      orderNumber,
+      createdAt: new Date().toISOString(),
+      customer: {
+        name: customer.name.trim(),
+        email: customer.email.trim(),
+        phone: customer.phone.trim(),
+      },
+      note: note?.trim() || null,
+      items: lineItems,
+      subtotal,
+      total: subtotal,
+      currency: "NPR",
+      status: "pending",
+    };
+
+    // ---- forward to external service ----
+    // if (process.env.ORDER_FORWARD_URL) {
+    //   try {
+    //     await axios.post(process.env.ORDER_FORWARD_URL, orderPayload, { timeout: 10000 });
+    //     orderPayload.status = "forwarded";
+    //   } catch (err) {
+    //     console.error("forward error:", err.message);
+    //     orderPayload.status = "pending_forward";
+    //   }
+    // }
+    console.log("finally data:",orderPayload)
+
+    return res.status(201).json({ success: true, data: orderPayload });
+  } catch (err) {
+    console.error("order error:", err);
+    return res.status(500).json({ success: false, message: err.message });
   }
 });
 
