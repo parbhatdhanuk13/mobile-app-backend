@@ -96,22 +96,35 @@ router.get("/category/:id", async (req, res) => {
     // 4. Products whose parent_path = this category's parent_path.
     //    No DISTINCT, no dedupe — every row is a legitimate link.
     //    is_published IS NOT FALSE → includes TRUE and NULL.
+    // const products = await sequelize.query(
+    //   `SELECT sp.id                  AS code,
+    //           sp.name,
+    //           sp.list_price::numeric AS price,
+    //           sp.default_code,
+    //           sp.barcode,
+    //           sp.parent_path
+    //    FROM pricing.spare_parts sp
+    //    WHERE sp.parent_path = :categoryPath
+    //      AND sp.is_published IS NOT FALSE
+    //    ORDER BY sp.name ASC`,
+    //   {
+    //     replacements: { categoryPath: category.parent_path },
+    //     type: QueryTypes.SELECT,
+    //   }
+    // );
+
     const products = await sequelize.query(
-      `SELECT sp.id                  AS code,
-              sp.name,
-              sp.list_price::numeric AS price,
-              sp.default_code,
-              sp.barcode,
-              sp.parent_path
-       FROM pricing.spare_parts sp
-       WHERE sp.parent_path = :categoryPath
-         AND sp.is_published IS NOT FALSE
-       ORDER BY sp.name ASC`,
-      {
-        replacements: { categoryPath: category.parent_path },
-        type: QueryTypes.SELECT,
-      }
-    );
+  `SELECT sp.*, 
+          sp.id AS code,
+          sp.list_price::numeric AS price
+   FROM pricing.spare_parts sp
+   WHERE sp.parent_path = :categoryPath
+   ORDER BY sp.name ASC`,
+  {
+    replacements: { categoryPath: category.parent_path },
+    type: QueryTypes.SELECT,
+  }
+);
 
     return res.json({
       success: true,
