@@ -9,9 +9,19 @@ const PORT = process.env.PORT || 5000;
 
 app.use(cors());
 app.use(express.json());
+
+
 app.use("/api", require("./routes/routes"));
 // app.use('/uploads', express.static(path.join(__dirname, 'uploads',)));
-
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "Server is healthy",
+    status: "UP",
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+  });
+});
 
 const startServer = async (req,res) => {
   try {
