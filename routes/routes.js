@@ -4,6 +4,40 @@ const { QueryTypes } = require('sequelize');
 const { stringify } = require("csv-stringify/sync");
 const router = express.Router();
 
+
+router.get("/root-category", async (req, res) => {
+  try {
+    const [root] = await sequelize.query(
+      `SELECT id, parent_id, parent_path, name
+       FROM pricing.public_categories
+       WHERE parent_id IS NULL
+       ORDER BY id
+       LIMIT 1`,
+      { type: QueryTypes.SELECT }
+    );
+
+    if (!root) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Root category not found" });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        id: root.id,
+        parent_id: root.parent_id,
+        parent_path: root.parent_path,
+        name:
+          typeof root.name === "string" ? JSON.parse(root.name) : root.name,
+      },
+    });
+  } catch (err) {
+    console.error("root-category error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.get("/public-categories", async (req, res) => {
   try {
     const rows = await sequelize.query(
