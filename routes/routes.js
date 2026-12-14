@@ -1,9 +1,8 @@
-const express = require('express');
-const { sequelize } = require('../db/database');
-const { QueryTypes } = require('sequelize');
+const express = require("express");
+const { sequelize } = require("../db/database");
+const { QueryTypes } = require("sequelize");
 const { stringify } = require("csv-stringify/sync");
 const router = express.Router();
-
 
 router.get("/root-category", async (req, res) => {
   try {
@@ -13,7 +12,7 @@ router.get("/root-category", async (req, res) => {
        WHERE parent_id IS NULL
        ORDER BY id
        LIMIT 1`,
-      { type: QueryTypes.SELECT }
+      { type: QueryTypes.SELECT },
     );
 
     if (!root) {
@@ -28,8 +27,7 @@ router.get("/root-category", async (req, res) => {
         id: root.id,
         parent_id: root.parent_id,
         parent_path: root.parent_path,
-        name:
-          typeof root.name === "string" ? JSON.parse(root.name) : root.name,
+        name: typeof root.name === "string" ? JSON.parse(root.name) : root.name,
       },
     });
   } catch (err) {
@@ -42,14 +40,15 @@ router.get("/public-categories", async (req, res) => {
   try {
     const rows = await sequelize.query(
       'SELECT * FROM "pricing"."public_categories"',
-      { type: QueryTypes.SELECT }
+      { type: QueryTypes.SELECT },
     );
 
     const items = rows.map((row) => ({
       id: row.id,
       parent_id: row.parent_id,
       parent_path: row.parent_path,
-      name: typeof row.name === "string" ? JSON.parse(row.name) : row.name || {},
+      name:
+        typeof row.name === "string" ? JSON.parse(row.name) : row.name || {},
     }));
 
     const map = new Map();
@@ -72,12 +71,13 @@ router.get("/public-categories", async (req, res) => {
   }
 });
 
-
 router.get("/category/:id", async (req, res) => {
   try {
     const categoryId = Number(req.params.id);
     if (!Number.isInteger(categoryId)) {
-      return res.status(400).json({ success: false, message: "Invalid category id" });
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid category id" });
     }
 
     // 1. Category itself
@@ -85,10 +85,12 @@ router.get("/category/:id", async (req, res) => {
       `SELECT id, parent_id, parent_path, name
        FROM pricing.public_categories
        WHERE id = :id`,
-      { replacements: { id: categoryId }, type: QueryTypes.SELECT }
+      { replacements: { id: categoryId }, type: QueryTypes.SELECT },
     );
     if (!category) {
-      return res.status(404).json({ success: false, message: "Category not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Category not found" });
     }
 
     // 2. Children (subcategories)
@@ -97,7 +99,7 @@ router.get("/category/:id", async (req, res) => {
        FROM pricing.public_categories
        WHERE parent_id = :id
        ORDER BY (name->>'en_US') ASC`,
-      { replacements: { id: categoryId }, type: QueryTypes.SELECT }
+      { replacements: { id: categoryId }, type: QueryTypes.SELECT },
     );
 
     // 3. Product counts per child (treats NULL as published)
@@ -111,11 +113,13 @@ router.get("/category/:id", async (req, res) => {
          WHERE sp.is_published IS NOT FALSE
            AND sp.parent_path IN (:childPaths)
          GROUP BY sp.parent_path`,
-        { replacements: { childPaths }, type: QueryTypes.SELECT }
+        { replacements: { childPaths }, type: QueryTypes.SELECT },
       );
-      const pathToCount = new Map(counts.map((c) => [c.path, Number(c.product_count)]));
+      const pathToCount = new Map(
+        counts.map((c) => [c.path, Number(c.product_count)]),
+      );
       countsByChild = new Map(
-        childrenRaw.map((c) => [c.id, pathToCount.get(c.parent_path) ?? 0])
+        childrenRaw.map((c) => [c.id, pathToCount.get(c.parent_path) ?? 0]),
       );
     }
 
@@ -148,17 +152,17 @@ router.get("/category/:id", async (req, res) => {
     // );
 
     const products = await sequelize.query(
-  `SELECT sp.*, 
+      `SELECT sp.*, 
           sp.id AS code,
           sp.list_price::numeric AS price
    FROM pricing.spare_parts sp
    WHERE sp.parent_path = :categoryPath
    ORDER BY sp.name ASC`,
-  {
-    replacements: { categoryPath: category.parent_path },
-    type: QueryTypes.SELECT,
-  }
-);
+      {
+        replacements: { categoryPath: category.parent_path },
+        type: QueryTypes.SELECT,
+      },
+    );
 
     return res.json({
       success: true,
@@ -187,10 +191,17 @@ router.post("/orders", async (req, res) => {
     const { customer, items, note } = req.body ?? {};
 
     // ---- validate ----
-    if (!customer?.name?.trim() || !customer?.email?.trim() || !customer?.phone?.trim()) {
+    if (
+      !customer?.name?.trim() ||
+      !customer?.email?.trim() ||
+      !customer?.phone?.trim()
+    ) {
       return res
         .status(400)
-        .json({ success: false, message: "customer name, email and phone are required" });
+        .json({
+          success: false,
+          message: "customer name, email and phone are required",
+        });
     }
     if (!Array.isArray(items) || items.length === 0) {
       return res
@@ -218,7 +229,7 @@ router.post("/orders", async (req, res) => {
        FROM pricing.spare_parts sp
        WHERE sp.id IN (:codes)
        GROUP BY sp.id, sp.name, sp.list_price`,
-      { replacements: { codes }, type: QueryTypes.SELECT }
+      { replacements: { codes }, type: QueryTypes.SELECT },
     );
 
     const map = new Map(products.map((p) => [p.code, p]));
@@ -274,69 +285,66 @@ router.post("/orders", async (req, res) => {
     //     orderPayload.status = "pending_forward";
     //   }
     // }
-    console.log("finally data:",orderPayload)
+    console.log("finally data:", orderPayload);
 
     // Convert order to CSV
-const csvRows = orderPayload.items.map((item) => ({
-  orderNumber: orderPayload.orderNumber,
-  createdAt: orderPayload.createdAt,
-  customerName: orderPayload.customer.name,
-  customerEmail: orderPayload.customer.email,
-  customerPhone: orderPayload.customer.phone,
-  note: orderPayload.note || "",
+    const csvRows = orderPayload.items.map((item) => ({
+      orderNumber: orderPayload.orderNumber,
+      createdAt: orderPayload.createdAt,
+      customerName: orderPayload.customer.name,
+      customerEmail: orderPayload.customer.email,
+      customerPhone: orderPayload.customer.phone,
+      note: orderPayload.note || "",
 
-  productCode: item.code,
-  productName: item.name,
-  unitPrice: item.unit_price,
-  quantity: item.quantity,
-  lineTotal: item.line_total,
+      productCode: item.code,
+      productName: item.name,
+      unitPrice: item.unit_price,
+      quantity: item.quantity,
+      lineTotal: item.line_total,
 
-  subtotal: orderPayload.subtotal,
-  total: orderPayload.total,
-  currency: orderPayload.currency,
-  status: orderPayload.status,
-}));
+      subtotal: orderPayload.subtotal,
+      total: orderPayload.total,
+      currency: orderPayload.currency,
+      status: orderPayload.status,
+    }));
 
-const csv = stringify(csvRows, {
-  header: true,
-});
+    const csv = stringify(csvRows, {
+      header: true,
+    });
 
-console.log("csv:",csv)
+    console.log("csv:", csv);
 
-// Forward CSV to external API
-try {
-  // const response = await axios.post(
-  //   process.env.ORDER_FORWARD_URL,
-  //   csv,
-  //   {
-  //     headers: {
-  //       "Content-Type": "text/csv; charset=utf-8",
-  //       "Accept": "application/json",
-  //     },
-  //     timeout: 15000,
-  //   }
-  // );
+    // Forward CSV to external API
+    try {
+      // const response = await axios.post(
+      //   process.env.ORDER_FORWARD_URL,
+      //   csv,
+      //   {
+      //     headers: {
+      //       "Content-Type": "text/csv; charset=utf-8",
+      //       "Accept": "application/json",
+      //     },
+      //     timeout: 15000,
+      //   }
+      // );
 
-  // console.log("External API response:", response.data);
+      // console.log("External API response:", response.data);
 
-  return res.status(201).json({
-    success: true,
-    message: "Order successfully forwarded",
-    data: orderPayload,
-    // externalResponse: response.data,
-  });
+      return res.status(201).json({
+        success: true,
+        message: "Order successfully forwarded",
+        data: orderPayload,
+        // externalResponse: response.data,
+      });
+    } catch (error) {
+      console.error("External API error:", error?.message);
 
-} catch (error) {
-  console.error(
-    "External API error:", error?.message
-  );
-
-  return res.status(502).json({
-    success: false,
-    message: "Order created but forwarding failed",
-    orderNumber: orderPayload.orderNumber,
-  });
-}
+      return res.status(502).json({
+        success: false,
+        message: "Order created but forwarding failed",
+        orderNumber: orderPayload.orderNumber,
+      });
+    }
   } catch (err) {
     console.error("order error:", err);
     return res.status(500).json({ success: false, message: err.message });
@@ -346,7 +354,9 @@ try {
 router.get("/search", async (req, res) => {
   try {
     const q = (req.query.q ?? "").toString().trim();
-    const categoryId = req.query.categoryId ? Number(req.query.categoryId) : null;
+    const categoryId = req.query.categoryId
+      ? Number(req.query.categoryId)
+      : null;
     const sort = (req.query.sort ?? "").toString();
     const minPrice = req.query.minPrice ? Number(req.query.minPrice) : null;
     const maxPrice = req.query.maxPrice ? Number(req.query.maxPrice) : null;
@@ -360,10 +370,12 @@ router.get("/search", async (req, res) => {
     const replacements = {};
 
     if (q.length >= 2) {
-      // Multi-word: each term must match somewhere in name or code
+      // Multi-word: each term must match somewhere in name, code, or barcode
       const terms = q.split(/\s+/).filter(Boolean);
       terms.forEach((t, i) => {
-        where.push(`(sp.name ILIKE :t${i} OR sp.id ILIKE :t${i})`);
+        where.push(
+          `(sp.name ILIKE :t${i} OR sp.id ILIKE :t${i} OR sp.barcode ILIKE :t${i})`
+        );
         replacements[`t${i}`] = `%${t}%`;
       });
     }
@@ -374,7 +386,9 @@ router.get("/search", async (req, res) => {
         { replacements: { id: categoryId }, type: QueryTypes.SELECT }
       );
       if (!cat) {
-        return res.status(404).json({ success: false, message: "Category not found" });
+        return res
+          .status(404)
+          .json({ success: false, message: "Category not found" });
       }
       where.push("sp.parent_path = :categoryPath");
       replacements.categoryPath = cat.parent_path;
@@ -389,35 +403,22 @@ router.get("/search", async (req, res) => {
       replacements.maxPrice = maxPrice;
     }
 
-    // ORDER BY (dedupe-safe: id first for DISTINCT ON, then user sort)
-    let innerOrder = "sp.id";
-    if (sort === "price_asc") innerOrder += ", sp.list_price::numeric ASC";
-    else if (sort === "price_desc") innerOrder += ", sp.list_price::numeric DESC";
-    else innerOrder += ", sp.name ASC";
-
-    let outerOrder = "t.name ASC";
-    if (sort === "price_asc") outerOrder = "t.price ASC";
-    else if (sort === "price_desc") outerOrder = "t.price DESC";
-    else if (sort === "name_asc") outerOrder = "t.name ASC";
+    // ORDER BY (single variable — no subquery)
+    let orderBy = "sp.name ASC";
+    if (sort === "price_asc") orderBy = "sp.list_price::numeric ASC";
+    else if (sort === "price_desc") orderBy = "sp.list_price::numeric DESC";
+    else if (sort === "name_asc") orderBy = "sp.name ASC";
 
     const sql = `
-      SELECT * FROM (
-        SELECT DISTINCT ON (sp.id)
-               sp.id                  AS code,
-               sp.name,
-               sp.list_price::numeric AS price,
-               sp.default_code,
-               sp.barcode,
-               sp.parent_path,
-               pc.name                AS category_name
-        FROM pricing.spare_parts sp
-        LEFT JOIN pricing.public_categories pc
-          ON sp.parent_path = pc.parent_path
-        WHERE ${where.join(" AND ")}
-          AND sp.is_published IS NOT FALSE
-        ORDER BY ${innerOrder}
-      ) t
-      ORDER BY ${outerOrder}
+      SELECT sp.*,
+             sp.id                  AS code,
+             sp.list_price::numeric AS price,
+             pc.name                AS category_name
+      FROM pricing.spare_parts sp
+      LEFT JOIN pricing.public_categories pc
+        ON sp.parent_path = pc.parent_path
+      WHERE ${where.join(" AND ")}
+      ORDER BY ${orderBy}
     `;
 
     const rows = await sequelize.query(sql, {
