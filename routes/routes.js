@@ -4,10 +4,21 @@ const { QueryTypes } = require("sequelize");
 const { stringify } = require("csv-stringify/sync");
 const router = express.Router();
 
+// Category images may be stored in the DB as server-relative paths
+// ("/category-images/<name>.jpg"). Expand those to absolute URLs based
+// on how the client reached this server (dev IP or production domain),
+// so the mobile app can load them directly as uris.
+const toAbsoluteImageUrl = (req, imageUrl) => {
+  if (!imageUrl) return null;
+  if (/^https?:\/\//i.test(imageUrl)) return imageUrl;
+  const base = `${req.protocol}://${req.get("host")}`;
+  return `${base}${imageUrl.startsWith("/") ? "" : "/"}${imageUrl}`;
+};
+
 router.get("/root-category", async (req, res) => {
   try {
     const [root] = await sequelize.query(
-      `SELECT id, parent_id, parent_path, name
+      `SELECT id, parent_id, parent_path, name, image_url
        FROM pricing.public_categories
        WHERE parent_id IS NULL
        ORDER BY id
@@ -28,6 +39,7 @@ router.get("/root-category", async (req, res) => {
         parent_id: root.parent_id,
         parent_path: root.parent_path,
         name: typeof root.name === "string" ? JSON.parse(root.name) : root.name,
+        image_url: toAbsoluteImageUrl(req, root.image_url),
       },
     });
   } catch (err) {
@@ -49,6 +61,7 @@ router.get("/public-categories", async (req, res) => {
       parent_path: row.parent_path,
       name:
         typeof row.name === "string" ? JSON.parse(row.name) : row.name || {},
+      image_url: toAbsoluteImageUrl(req, row.image_url),
     }));
 
     const map = new Map();
@@ -82,7 +95,7 @@ router.get("/category/:id", async (req, res) => {
 
     // 1. Category itself
     const [category] = await sequelize.query(
-      `SELECT id, parent_id, parent_path, name
+      `SELECT id, parent_id, parent_path, name, image_url
        FROM pricing.public_categories
        WHERE id = :id`,
       { replacements: { id: categoryId }, type: QueryTypes.SELECT },
@@ -95,7 +108,7 @@ router.get("/category/:id", async (req, res) => {
 
     // 2. Children (subcategories)
     const childrenRaw = await sequelize.query(
-      `SELECT id, parent_id, parent_path, name
+      `SELECT id, parent_id, parent_path, name, image_url
        FROM pricing.public_categories
        WHERE parent_id = :id
        ORDER BY (name->>'en_US') ASC`,
@@ -128,6 +141,7 @@ router.get("/category/:id", async (req, res) => {
       parent_id: c.parent_id,
       parent_path: c.parent_path,
       name: typeof c.name === "string" ? JSON.parse(c.name) : c.name,
+      image_url: toAbsoluteImageUrl(req, c.image_url),
       product_count: countsByChild.get(c.id) ?? 0,
     }));
 
@@ -175,6 +189,7 @@ router.get("/category/:id", async (req, res) => {
             typeof category.name === "string"
               ? JSON.parse(category.name)
               : category.name,
+          image_url: toAbsoluteImageUrl(req, category.image_url),
         },
         children,
         products,
