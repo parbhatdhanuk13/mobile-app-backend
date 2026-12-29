@@ -191,16 +191,25 @@ router.post("/orders", async (req, res) => {
     const { customer, items, note } = req.body ?? {};
 
     // ---- validate ----
+    // Only phone is required — customer name and email are optional
+    // (matches the mobile app checkout form).
+    if (!customer?.phone?.trim()) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "customer phone is required",
+        });
+    }
     if (
-      !customer?.name?.trim() ||
-      !customer?.email?.trim() ||
-      !customer?.phone?.trim()
+      customer?.email?.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email.trim())
     ) {
       return res
         .status(400)
         .json({
           success: false,
-          message: "customer name, email and phone are required",
+          message: "customer email is invalid",
         });
     }
     if (!Array.isArray(items) || items.length === 0) {
@@ -263,8 +272,8 @@ router.post("/orders", async (req, res) => {
       orderNumber,
       createdAt: new Date().toISOString(),
       customer: {
-        name: customer.name.trim(),
-        email: customer.email.trim(),
+        name: (customer.name ?? "").trim(),
+        email: (customer.email ?? "").trim(),
         phone: customer.phone.trim(),
       },
       note: note?.trim() || null,
